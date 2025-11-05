@@ -1,7 +1,6 @@
 package checker
 
 import (
-	"fmt"
 	"net/http"
 	"time"
 )
@@ -18,7 +17,7 @@ func CheckURL(url string) CheckResult{
 	}
 	resp, err:=client.Get(url)
 	if err!=nil {
-	     return CheckResult{Target: url, Err: fmt.Errorf("failed to reach the URL: %v", err)}
+	     return CheckResult{Target: url, Err: &UnreachableError{URL: url, Err: err,},}
 	}
 	defer resp.Body.Close()
 	return CheckResult{Target: url, Status: resp.Status}
