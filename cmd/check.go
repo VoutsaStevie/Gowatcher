@@ -2,71 +2,91 @@ package cmd
 
 import (
 	"errors"
-	"github.com/spf13/cobra"
-	"gowatcher/internal/checker"
 	"fmt"
 	"sync"
+
+	"gowatcher/internal/checker"
+	"gowatcher/internal/config"
+	"gowatcher/internal/reporter"
+	"github.com/spf13/cobra"
 )
 
-var checkCmd =&cobra.Command{
-	Use: "check",
-	Short: "Vérifie l'accessibilité des URLs fournies",
-	Long: "La commande check permet de vérifier l'accessibilité des URLs fournies en argument.",
-	Run: func(cmd *cobra.Command, args []string){
-		target := []string {
-		"https://www.google.com",
-		"https://www.notarealwebsite.abc",
-		"https://github.com",
-		"https://www.movie.database/film/details",
-		"https://www.gaming.news/release/new-game",
-		"https://www.health.clinic/appointment/online",
-		"https://www.car.manufacturer/model/electric",
-		"https://www.home.decor/ideas/living-room",
-		"https://www.environmental.org/project/clean-water",
-		"https://www.space.agency/mission/mars",
-		"https://www.fashion.magazine/trend/summer",
-		"https://www.tech.conference/schedule/day1",
-		"https://www.food.blog/recipe/dessert",
-		"https://www.online.course/programming/python",
-		"https://www.travel.guide/city/paris",
-		"https://www.music.label/artist/new-album",
-		"https://www.sports.club/events/match",
-		"https://www.photography.tips/technique/lighting",
-		"https://www.diy.tools/review/drill",
-		"https://www.pet.vet/service/vaccination",
-		"https://www.gardening.store/seeds/flower",
-		"https://www.finance.advice/retirement/planning",
-		"https://www.history.podcast/episode/ww2",
-		"https://www.language.exchange/partner/find",
-		"https://www.book.review/author/classic",
-		"https://www.movie.review/genre/comedy",
-		"https://www.gaming.forum/topic/strategy",
- 	}
+var (
+	inputFilePath  string
+	outputFilePath string
+)
 
-	var wg sync.WaitGroup
-	wg.Add(len(target))
+var checkCmd = &cobra.Command{
+	Use:   "check",
+	Short: "Vérifie l'accessibilité d'une liste d'URLs.",
+	Long:  `La commande 'check' parcourt une liste prédéfinie d'URLs et affiche leur statut d'accessibilité en utilisant des goroutines pour la concurrence.`,
+	Run: func(cmd *cobra.Command, args []string) {
 
-	for _, url := range target {
-		go func(u string){
-			defer wg.Done()
-			result := checker.CheckURL(u)
-			if result.Err != nil {
+		if inputFilePath == "" {
+			fmt.Println("Erreur: le chemin du fichier d'entrée (--input) est obligatoire.")
+			return
+		}
+
+		target, err := config.LoadTargetsFromFile(inputFilePath)
+		if err != nil {
+			fmt.Printf("Erreur lors du chargement des URLs: %v\n", err)
+			return
+		}
+
+		if len(target) == 0 {
+			fmt.Println("Aucune URL à vérifier dans le fichier d'entrée.")
+			return
+		}
+
+		var wg sync.WaitGroup
+		resultsChan := make(chan checker.CheckResult, len(target))
+
+		wg.Add(len(target))
+		for _, target := range target {
+			go func(t config.InputTarget) {
+				defer wg.Done()
+				result := checker.CheckURL(t)
+				resultsChan <- result // Envoyer le résultat au canal
+			}(target)
+		}
+		wg.Wait()
+		close(resultsChan)
+
+		var finalReport []checker.ReportEntry
+		for res := range resultsChan { // Récupérer tous les résultats du canal
+			reportEntry := checker.ConvertToReportEntry(res)
+			finalReport = append(finalReport, reportEntry)
+
+			// Affichage immédiat comme avant
+			if res.Err != nil {
 				var unreachable *checker.UnreachableError
-				if errors.As(result.Err, &unreachable){
-					fmt.Printf("%s est inaccessible: %v\n", unreachable.URL, unreachable.Err)
-				}else{
-					fmt.Printf("KO %s : erreur -%v\n", result.Target, result.Err)
+				if errors.As(res.Err, &unreachable) {
+					fmt.Printf("KO %s (%s) est inaccessible : %v\n", res.InputTarget.Name, unreachable.URL, unreachable.Err)
+				} else {
+					fmt.Printf("KO %s (%s) : erreur - %v\n", res.InputTarget.Name, res.InputTarget.URL, res.Err)
 				}
-			}else{
-				fmt.Printf("OK %s -%s\n", result.Target, result.Status)
+			} else {
+				fmt.Printf("OK %s (%s) : OK - %s\n", res.InputTarget.Name, res.InputTarget.URL, res.Status)
 			}
-		}(url)
-	}
+		}
 
-	wg.Wait()
+		if outputFilePath != "" {
+			err := reporter.ExportResultsToJsonFile(outputFilePath, finalReport)
+			if err != nil {
+				fmt.Printf("Erreur lors de l'exportation des résultats: %v\n", err)
+			} else {
+				fmt.Printf("✅ Résultats exportés vers %s\n", outputFilePath)
+			}
+		}
+
 	},
 }
 
-func init(){
+func init() {
 	rootCmd.AddCommand(checkCmd)
+
+	checkCmd.Flags().StringVarP(&inputFilePath, "input", "i", "", "Chemin vers le fichier d'entrée")
+	checkCmd.Flags().StringVarP(&outputFilePath, "output", "o", "", "Chemin vers le fichier de sortie")
+
+	checkCmd.MarkFlagRequired("input")
 }
