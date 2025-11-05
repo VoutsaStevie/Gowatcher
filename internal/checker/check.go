@@ -12,18 +12,14 @@ type CheckResult struct {
 	Err  error
 }
 
-func CheckURL(url string, results chan <- CheckResult) {
+func CheckURL(url string) CheckResult{
 	client:=http.Client{
 		Timeout: 5 * time.Second,
 	}
 	resp, err:=client.Get(url)
 	if err!=nil {
-		results<-CheckResult{
-			Target: url,
-			Err : fmt.Errorf("Request failed: %w", err),
-		}
-		return
+	     return CheckResult{Target: url, Err: fmt.Errorf("failed to reach the URL: %v", err)}
 	}
 	defer resp.Body.Close()
-	results <- CheckResult{Target: url, Status: resp.Status}
+	return CheckResult{Target: url, Status: resp.Status}
 }

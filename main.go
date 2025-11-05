@@ -1,6 +1,7 @@
 package main
 
 import "fmt"
+import "sync"
 import "gowatcher/internal/checker"
 
 func main() {
@@ -36,17 +37,20 @@ func main() {
 		"https://www.gaming.forum/topic/strategy",
  	}
 
-	results := make(chan checker.CheckResult)
+	var wg sync.WaitGroup
+	wg.Add(len(target))
+
 	for _, url := range target {
-		go checker.CheckURL(url, results)
+		go func(u string){
+			defer wg.Done()
+			result := checker.CheckURL(u)
+			if result.Err != nil {
+				fmt.Printf("KO %s : erreur -%v\n", result.Target, result.Err)
+			}else{
+				fmt.Printf("OK %s -%s\n", result.Target, result.Status)
+			}
+		}(url)
 	}
 
-	for range target {
-		result := <-results
-		if result.Err != nil {
-			fmt.Printf("KO %s : erreur -%v\n", result.Target, result.Err)
-		}else{
-			fmt.Printf("OK %s -%s\n", result.Target, result.Status)
-		}
-	}
+	wg.Wait()
 }
